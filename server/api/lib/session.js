@@ -15,7 +15,9 @@ async function initialize() {
 		middleware = session({
 			secret: config.get('session.secret'),
 			resave: false,
-			saveUninitialized: true,
+			// only store sessions that hold something (a signed-in person),
+			// so anonymous visitors and bots don't each add a row for a year
+			saveUninitialized: false,
 			store,
 			cookie: config.get('session.cookie')
 		});
