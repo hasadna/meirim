@@ -1,198 +1,187 @@
-const expect = require('chai').expect;
+const { expect } = require('chai');
+const puppeteer = require('puppeteer');
 const sinon = require('sinon');
 
 const {
 	REGIONAL_OFFICE,
 	PERMIT_NUMBER,
+	PERMIT_ISSUE_DATE,
 	START_DATE,
+	LAST_DATE_TO_OBJECTION,
 	PLACE,
+	STREET,
+	GUSH,
+	HELKA,
 	ACTION,
 	APPROVER_NAME,
 	APPROVER_TITLE,
+	REASON_SHORT,
+	REASON_DETAILED,
 	TOTAL_TREES,
 	TREES_PER_PERMIT,
 } = require('../../api/model/tree_permit_constants');
 
-// buildPermitsFromRows is pure logic — no Puppeteer involved
-const { buildPermitsFromRows, YeelaTreePermit } = require('../../api/lib/trees/yeela_tree_permit');
+const { buildPermitsFromApiRows, crawlYeelaTreePermit } = require('../../api/lib/trees/yeela_tree_permit');
 
-// 4 raw rows: 2 permits × 2 species each
-// Permit A: ישוב is null → falls back to אזור; START_DATE is null → derived
-// Permit B: ישוב provided; START_DATE provided directly
+const URL = 'https://yeela.test/FoPublic/FoLicence';
 
-const fixtureRows = [
-	{
-		'מספר רשיון': 'A-001',
-		'מועד פרסום רשיון': '01/03/2024',
-		'תוקף רישיון מ-': null,
-		'תוקף רישיון עד': null,
-		'אזור': 'ירושלים',
-		'ישוב': null,
-		'תאריך אחרון להגשת השגה': '15/03/2024',
-		'מין העץ': 'אורן ירושלים',
-		'סה\'כ לכריתה': '3',
-		'סה\'כ להעתקה': '0',
-		'סה\'כ לשימור': '1',
-		'מבקש': 'ישראל ישראלי',
-		'רחוב ומספר בית': 'הרצל 5',
-		'גוש': '30001',
-		'חלקה': '55',
-		'תפקיד ושם המאשר': 'מנהל - רחמים כהן',
-	},
-	{
-		'מספר רשיון': 'A-001',
-		'מועד פרסום רשיון': '01/03/2024',
-		'תוקף רישיון מ-': null,
-		'תוקף רישיון עד': null,
-		'אזור': 'ירושלים',
-		'ישוב': null,
-		'תאריך אחרון להגשת השגה': '15/03/2024',
-		'מין העץ': 'זית',
-		'סה\'כ לכריתה': '0',
-		'סה\'כ להעתקה': '2',
-		'סה\'כ לשימור': '0',
-		'מבקש': 'ישראל ישראלי',
-		'רחוב ומספר בית': 'הרצל 5',
-		'גוש': '30001',
-		'חלקה': '55',
-		'תפקיד ושם המאשר': 'מנהל - רחמים כהן',
-	},
-	{
-		'מספר רשיון': 'B-002',
-		'מועד פרסום רשיון': '05/03/2024',
-		'תוקף רישיון מ-': '20/03/2024',
-		'תוקף רישיון עד': '20/04/2024',
-		'אזור': 'תל אביב',
-		'ישוב': 'תל אביב-יפו',
-		'תאריך אחרון להגשת השגה': '19/03/2024',
-		'מין העץ': 'פיקוס',
-		'סה\'כ לכריתה': '5',
-		'סה\'כ להעתקה': '0',
-		'סה\'כ לשימור': '0',
-		'מבקש': 'דנה לוי',
-		'רחוב ומספר בית': 'דיזנגוף 10',
-		'גוש': '6660',
-		'חלקה': '12',
-		'תפקיד ושם המאשר': 'סגן מנהל - שירה גולן',
-	},
-	{
-		'מספר רשיון': 'B-002',
-		'מועד פרסום רשיון': '05/03/2024',
-		'תוקף רישיון מ-': '20/03/2024',
-		'תוקף רישיון עד': '20/04/2024',
-		'אזור': 'תל אביב',
-		'ישוב': 'תל אביב-יפו',
-		'תאריך אחרון להגשת השגה': '19/03/2024',
-		'מין העץ': 'ברוש',
-		'סה\'כ לכריתה': '0',
-		'סה\'כ להעתקה': '3',
-		'סה\'כ לשימור': '2',
-		'מבקש': 'דנה לוי',
-		'רחוב ומספר בית': 'דיזנגוף 10',
-		'גוש': '6660',
-		'חלקה': '12',
-		'תפקיד ושם המאשר': 'סגן מנהל - שירה גולן',
-	},
+// the api returns a row for each kind of tree in a permit
+const permitA = {
+	licenseId: 1010001,
+	zoneName: 'ירושלים (ישוב)',
+	cityName: null,
+	approvedDate: '2024-03-01T09:20:04.8485887',
+	appealLastDate: '2024-03-15T09:20:04.5816952',
+	expandRows: [{
+		customerName: 'ישראל ישראלי ',
+		requestReason: 'בנייה ופיתוח - הקמת יחידת מגורים',
+		street: ' ',
+		block: '30001',
+		parcel: '55',
+		dateOLicensePublic: '2024-03-01T09:20:04.8485887',
+		dateOfIssue: null,
+		licenseValidUntil: null,
+		approvedBy: 'פקיד/ת יערות רשותי - רחמים כהן',
+	}],
+};
+const permitB = {
+	licenseId: 1010002,
+	zoneName: 'תל אביב (אזור)',
+	cityName: 'תל אביב -יפו',
+	approvedDate: '2024-03-05T10:00:00',
+	appealLastDate: '2024-03-19T10:00:00',
+	expandRows: [{
+		customerName: 'דנה לוי',
+		requestReason: 'שיפוץ החצר',
+		street: 'דיזנגוף 10 ',
+		block: '6660',
+		parcel: '12',
+		dateOLicensePublic: '2024-03-05T10:00:00',
+		dateOfIssue: null,
+		licenseValidUntil: null,
+		approvedBy: 'פקיד/ת יערות אזורי - שירה גולן',
+	}],
+};
+const rows = [
+	{ ...permitA, treeName: 'אורן ירושלים', unproot: 3, copying: 0, conservation: 1 },
+	{ ...permitA, treeName: 'זית אירופי', unproot: 0, copying: 2, conservation: 0 },
+	{ ...permitB, treeName: 'פיקוס השדרות', unproot: 0, copying: 4, conservation: 2 },
 ];
 
 describe('Yeela tree permit crawler', function () {
-
-	let results;
-
-	before(function () {
-		results = buildPermitsFromRows(fixtureRows, YeelaTreePermit);
+	afterEach(function () {
+		sinon.restore();
 	});
 
-	it('produces exactly 2 permit records from 4 rows', function () {
-		expect(results).to.have.lengthOf(2);
+	describe('building permits', function () {
+		let first;
+		let second;
+
+		beforeEach(function () {
+			const permits = buildPermitsFromApiRows(rows);
+			expect(permits).to.have.lengthOf(2);
+			[first, second] = permits.map(permit => permit.attributes);
+		});
+
+		it('groups the trees of a permit by action', function () {
+			expect(first[PERMIT_NUMBER]).to.equal('1010001');
+			expect(first[TREES_PER_PERMIT]).to.eql({
+				'כריתה': { 'אורן ירושלים': 3 },
+				'העתקה': { 'זית אירופי': 2 },
+				'שימור': { 'אורן ירושלים': 1 },
+			});
+		});
+
+		it('counts only trees that are cut or moved', function () {
+			expect(first[TOTAL_TREES]).to.equal(5);
+			expect(second[TOTAL_TREES]).to.equal(4);
+		});
+
+		it('is a cutting permit when any tree is cut', function () {
+			expect(first[ACTION]).to.equal('כריתה');
+			expect(second[ACTION]).to.equal('העתקה');
+		});
+
+		it('uses the area of the office when there is no city', function () {
+			expect(first[REGIONAL_OFFICE]).to.equal('ירושלים (ישוב)');
+			expect(first[PLACE]).to.equal('ירושלים');
+			expect(second[PLACE]).to.equal('תל אביב -יפו');
+		});
+
+		it('reads the address, and ignores a blank street', function () {
+			expect(first[STREET]).to.equal(null);
+			expect(first[GUSH]).to.equal('30001');
+			expect(first[HELKA]).to.equal('55');
+			expect(second[STREET]).to.equal('דיזנגוף 10');
+		});
+
+		it('reads the dates', function () {
+			expect(first[PERMIT_ISSUE_DATE]).to.equal('2024-03-01T08:00');
+			expect(first[LAST_DATE_TO_OBJECTION]).to.equal('2024-03-15T20:00');
+			expect(first[START_DATE]).to.equal('2024-03-15T08:00');
+		});
+
+		it('splits the reason and the approver', function () {
+			expect(first[REASON_SHORT]).to.equal('בנייה ופיתוח');
+			expect(first[REASON_DETAILED]).to.equal('הקמת יחידת מגורים');
+			expect(second[REASON_SHORT]).to.equal(null);
+			expect(second[REASON_DETAILED]).to.equal('שיפוץ החצר');
+			expect(first[APPROVER_TITLE]).to.equal('פקיד/ת יערות רשותי');
+			expect(first[APPROVER_NAME]).to.equal('רחמים כהן');
+		});
 	});
 
-	describe('Permit A-001', function () {
-		let permit;
-		before(function () {
-			permit = results.find(r => r.attributes[PERMIT_NUMBER] === 'A-001');
+	describe('fetching permits', function () {
+		let browser;
+
+		beforeEach(function () {
+			const page = {
+				evaluateOnNewDocument: sinon.stub().resolves(),
+				setUserAgent: sinon.stub().resolves(),
+				setExtraHTTPHeaders: sinon.stub().resolves(),
+				goto: sinon.stub().resolves(),
+				evaluate: (func, ...args) => func(...args),
+			};
+			browser = { newPage: sinon.stub().resolves(page), close: sinon.stub().resolves() };
+			sinon.stub(puppeteer, 'launch').resolves(browser);
 		});
 
-		it('exists', function () {
-			expect(permit).to.not.be.undefined;
+		const respondWith = (...pages) => sinon.stub(global, 'fetch').callsFake(async (url, options) => {
+			const { pageNumber } = JSON.parse(options.body).pageDetails;
+			return pages[pageNumber - 1];
 		});
 
-		it('TREES_PER_PERMIT groups by action', function () {
-			const tpp = permit.attributes[TREES_PER_PERMIT];
-			expect(tpp).to.have.property('כריתה');
-			expect(tpp['כריתה']['אורן ירושלים']).to.equal(3);
-			expect(tpp).to.have.property('שימור');
-			expect(tpp['שימור']['אורן ירושלים']).to.equal(1);
-			expect(tpp).to.have.property('העתקה');
-			expect(tpp['העתקה']['זית']).to.equal(2);
+		const page = (result, totalPages) => ({
+			ok: true, status: 200, json: async () => ({ result, pagination: { totalPages, totalCount: rows.length } }),
 		});
 
-		it('TOTAL_TREES sums only cutting and transplanting, not conservation', function () {
-			// 3 cutting + 2 transplanting = 5 (1 conservation excluded)
-			expect(permit.attributes[TOTAL_TREES]).to.equal(5);
+		it('reads all the pages', async function () {
+			// the second permit's page also has a tree of the first permit
+			respondWith(page([rows[0]], 2), page([rows[1], rows[2]], 2));
+
+			const permits = await crawlYeelaTreePermit(URL);
+
+			expect(global.fetch.callCount).to.equal(2);
+			expect(permits.map(permit => permit.attributes[PERMIT_NUMBER])).to.eql(['1010001', '1010002']);
+			expect(permits[0].attributes[TOTAL_TREES]).to.equal(5);
+			expect(browser.close.calledOnce).to.equal(true);
 		});
 
-		it('PLACE falls back to אזור when ישוב is null', function () {
-			expect(permit.attributes[PLACE]).to.equal('ירושלים');
+		it('fails when the site refuses a page, instead of saving some of the permits', async function () {
+			respondWith(page([rows[0]], 2), { ok: false, status: 403, json: async () => ({}) });
+
+			const error = await crawlYeelaTreePermit(URL).then(() => null, err => err);
+
+			expect(error.message).to.equal('Yeela API responded with status 403');
+			expect(browser.close.calledOnce).to.equal(true);
 		});
 
-		it('REGIONAL_OFFICE is set from אזור', function () {
-			expect(permit.attributes[REGIONAL_OFFICE]).to.equal('ירושלים');
-		});
+		it('fails when the response has no permits in it', async function () {
+			respondWith({ ok: true, status: 200, json: async () => ({ error: 'maintenance' }) });
 
-		it('START_DATE is derived via figureStartDate when null in source', function () {
-			expect(permit.attributes[START_DATE]).to.be.a('string');
-			expect(permit.attributes[START_DATE]).to.match(/^\d{4}-\d{2}-\d{2}T/);
-		});
+			const error = await crawlYeelaTreePermit(URL).then(() => null, err => err);
 
-		it('ACTION is כריתה when any species has cutting > 0', function () {
-			expect(permit.attributes[ACTION]).to.equal('כריתה');
-		});
-
-		it('APPROVER_TITLE and APPROVER_NAME are split on " - "', function () {
-			expect(permit.attributes[APPROVER_TITLE]).to.equal('מנהל');
-			expect(permit.attributes[APPROVER_NAME]).to.equal('רחמים כהן');
-		});
-	});
-
-	describe('Permit B-002', function () {
-		let permit;
-		before(function () {
-			permit = results.find(r => r.attributes[PERMIT_NUMBER] === 'B-002');
-		});
-
-		it('exists', function () {
-			expect(permit).to.not.be.undefined;
-		});
-
-		it('PLACE uses ישוב when it is provided', function () {
-			expect(permit.attributes[PLACE]).to.equal('תל אביב-יפו');
-		});
-
-		it('START_DATE is parsed from the column value', function () {
-			expect(permit.attributes[START_DATE]).to.be.a('string');
-			expect(permit.attributes[START_DATE]).to.include('2024-03-20');
-		});
-
-		it('TREES_PER_PERMIT groups פיקוס and ברוש by action', function () {
-			const tpp = permit.attributes[TREES_PER_PERMIT];
-			expect(tpp['כריתה']['פיקוס']).to.equal(5);
-			expect(tpp['העתקה']['ברוש']).to.equal(3);
-			expect(tpp['שימור']['ברוש']).to.equal(2);
-		});
-
-		it('TOTAL_TREES sums only cutting and transplanting, not conservation', function () {
-			// 5 cutting + 3 transplanting = 8 (2 conservation excluded)
-			expect(permit.attributes[TOTAL_TREES]).to.equal(8);
-		});
-
-		it('ACTION is כריתה when cutting is present alongside transplanting', function () {
-			expect(permit.attributes[ACTION]).to.equal('כריתה');
-		});
-
-		it('APPROVER_TITLE and APPROVER_NAME are split correctly', function () {
-			expect(permit.attributes[APPROVER_TITLE]).to.equal('סגן מנהל');
-			expect(permit.attributes[APPROVER_NAME]).to.equal('שירה גולן');
+			expect(error.message).to.equal('Yeela API responded without permits');
 		});
 	});
 });

@@ -93,10 +93,10 @@ const isoToPermitDate = (isoStr, hour) => {
 
 const fetchAllYeelaPermitsFromApi = async (page) => {
 	const allResults = [];
-	let pageNumber = 1;
 	const pageSize = 100;
+	let totalPages = 1;
 
-	while (true) {
+	for (let pageNumber = 1; pageNumber <= totalPages; pageNumber++) {
 		const data = await page.evaluate(async (pageNumber, pageSize) => {
 			const r = await fetch('/api/Fo/FOServiceRequest/getFOGridPublicityLicenses', {
 				method: 'POST',
@@ -107,18 +107,21 @@ const fetchAllYeelaPermitsFromApi = async (page) => {
 					parameters: { zoneId: null, cityId: null, appealLastDate: null, licenseId: null, licenseStatusId: 3 },
 				}),
 			});
+			if (!r.ok) throw new Error(`Yeela API responded with status ${r.status}`);
 			return r.json();
 		}, pageNumber, pageSize);
 
-		if (!data.result || data.result.length === 0) break;
+		if (!data.result || !data.pagination) throw new Error('Yeela API responded without permits');
 		allResults.push(...data.result);
-		Log.info(`Yeela API: fetched page ${pageNumber}/${data.pagination.totalPages} (${allResults.length}/${data.pagination.totalCount} rows)`);
-		if (pageNumber >= data.pagination.totalPages) break;
-		pageNumber++;
+		totalPages = data.pagination.totalPages;
+		Log.info(`Yeela API: fetched page ${pageNumber}/${totalPages} (${allResults.length}/${data.pagination.totalCount} rows)`);
 	}
 
 	return allResults;
 };
+
+// some permits have no city. use the office's area instead, e.g. 'תל אביב (ישוב)' => 'תל אביב'
+const getPlace = (row) => row.cityName || (row.zoneName || '').replace(/\s*\(.*\)$/, '') || null;
 
 const buildPermitsFromApiRows = (rows) => {
 	const grouped = {};
@@ -151,8 +154,8 @@ const buildPermitsFromApiRows = (rows) => {
 					[START_DATE]: startDate,
 					[END_DATE]: isoToPermitDate(detail.licenseValidUntil, EVENING),
 					[LAST_DATE_TO_OBJECTION]: isoToPermitDate(row.appealLastDate, EVENING),
-					[PLACE]: row.cityName || null,
-					[STREET]: detail.street || null,
+					[PLACE]: getPlace(row),
+					[STREET]: (detail.street || '').trim() || null,
 					[GUSH]: detail.block ? String(detail.block) : null,
 					[HELKA]: detail.parcel ? String(detail.parcel) : null,
 					[PERSON_REQUEST_NAME]: detail.customerName ? detail.customerName.trim() : null,
@@ -199,7 +202,7 @@ const buildPermitsFromApiRows = (rows) => {
 	});
 };
 
-const crawlYeelaTreePermit = async (_url) => {
+const crawlYeelaTreePermit = async (url) => {
 	let browser;
 	try {
 		browser = await launchStealthBrowser();
@@ -211,8 +214,8 @@ const crawlYeelaTreePermit = async (_url) => {
 		await page.setUserAgent(USER_AGENT);
 		await page.setExtraHTTPHeaders({ 'Accept-Language': 'he-IL,he;q=0.9,en-US;q=0.8,en;q=0.7' });
 
-		Log.info('Yeela: establishing session on ' + Config.get('trees.yeelaUrl'));
-		await page.goto(Config.get('trees.yeelaUrl'), { waitUntil: 'networkidle2' });
+		Log.info(`Yeela: establishing session on ${url}`);
+		await page.goto(url, { waitUntil: 'networkidle2' });
 
 		Log.info('Yeela: fetching permits from JSON API');
 		const rows = await fetchAllYeelaPermitsFromApi(page);
@@ -224,4 +227,5 @@ const crawlYeelaTreePermit = async (_url) => {
 	}
 };
 
+exports.buildPermitsFromApiRows = buildPermitsFromApiRows;
 exports.crawlYeelaTreePermit = crawlYeelaTreePermit;

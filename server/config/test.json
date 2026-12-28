@@ -15,6 +15,9 @@
 		"sendEmailsHeartbeatUrl": "https://www.google.com",
 		"sendTreesEmailsHeartbeatUrl": "https://www.google.com"		
 	},
+	"trees": {
+		"geoCodingInterval": 0
+	},
 	"planStatusChange": {
 		"lastVisitedDifference": -1
 	},
