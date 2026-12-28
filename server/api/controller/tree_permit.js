@@ -98,11 +98,9 @@ class TreePermitController extends Controller {
 		};
 	}
 	place() {
-		// return Knex.raw(
-		// 	`SELECT ${tpc.PLACE}, COUNT(*) as num FROM ${tpc.TREE_PERMIT_TABLE} WHERE ${tpc.PLACE} NOT IN (${tpc.UNSUPPORTED_PLACES.map(p => `'${p}'`).join(',')}) GROUP BY ${tpc.PLACE}`
-		// ).then(results => results[0]);
+		// skip permits without a place (empty or null): the city search needs a name
 		return Knex.raw(
-			`SELECT ${tpc.PLACE}, COUNT(*) as num FROM ${tpc.TREE_PERMIT_TABLE} GROUP BY ${tpc.PLACE}`
+			`SELECT ${tpc.PLACE}, COUNT(*) as num FROM ${tpc.TREE_PERMIT_TABLE} WHERE ${tpc.PLACE} <> '' GROUP BY ${tpc.PLACE}`
 		).then(results => results[0]);
 	}
 
