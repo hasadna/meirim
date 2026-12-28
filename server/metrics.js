@@ -69,13 +69,13 @@ async function runAndReport({ name, func, timeout = 60 * 60 * 1000 }) {
 		await new Promise((r) => setTimeout(r, 3000));
 		process.exit();
 	} catch (e) {
+		// log before the wait below, so the error is sent before the process exits
+		Log.error(`failed to run - ${name}`, e);
 		report({
 			metricName: 'job',
 			attributes: { result: 'failed', 'job-id': name }
 		});
 		await new Promise((r) => setTimeout(r, 3000));
-		Log.error('failed to run - ', name, e);
-		Log.error(e.stack);
 		process.exit(1);
 	}
 }
